@@ -7,6 +7,8 @@ from constants import *
 import numpy as np
 import time
 
+from helpers import LINES
+
 # resources
 # 500mb memory 
 # 30s init time 
@@ -40,29 +42,89 @@ class StudentAgent(Agent):
         # helpers.get_valid_moves / check_winner already respect them; your own
         # move generator and evaluation function must too.
         # TODO: replace with your search. Keep (time.perf_counter() - start) < STEP_TIME_LIMIT - margin.
-        return greedy(board, reserves, player, opponent)
+
+        return pick(board, reserves, player, opponent, start)
+        # return random_move(board, reserves, player)
 
 
+# -----------------------------------------------------------------------------------------
 # simple greedy bot just to test the gui and the given agents
 # takes a win if there is one
 # skips moves that uncover a line for the other player
 # else picks the move with the best line count
-from helpers import LINES
 
+
+# def score(b, me, opp):
+# 	own, sz = top_view(b)
+# 	s = 0
+# 	for line in LINES[WIN_LENGTH]:
+# 		a = 0
+# 		d = 0
+# 		dead = False
+# 		for (r, c) in line:
+# 			if own[r][c] == me:
+# 				a += 1
+# 			elif own[r][c] == opp:
+# 				d += 1
+# 			elif own[r][c] == OBSTACLE:
+# 				dead = True
+# 		if dead:
+# 			continue
+# 		if d == 0:
+# 			s += a * a
+# 		if a == 0:
+# 			s -= d * d
+# 	return s
+
+# def greedy(board, reserves, me, opp):
+# 	moves = get_valid_moves(board, reserves, me)
+# 	best = moves[0]
+# 	top = -10000
+# 	for m in moves:
+# 		b, r = copy_state(board, reserves)
+# 		execute_move(b, r, me, m)
+# 		w = check_winner(b, me)
+# 		if w == me:
+# 			return m
+# 		if w == opp:
+# 			continue
+# 		s = score(b, me, opp)
+# 		if s > top:
+# 			top = s
+# 			best = m
+# 	return best
+
+
+# -----------------------------------------------------------------------------------------
+# yo one of yall add AB pruning 
+# plain minimax - this beats the greedy and random
+# looks DEPTH turns ahead with the given helpers 
+# a win counts more the sooner it comes
+
+DEPTH = 2
+LIMIT = 1.5
+WIN = 10000
+
+# my pieces on open lines minus theirs
 def score(b, me, opp):
 	own, sz = top_view(b)
+	own = own.tolist()
 	s = 0
+
 	for line in LINES[WIN_LENGTH]:
 		a = 0
 		d = 0
 		dead = False
+
 		for (r, c) in line:
-			if own[r][c] == me:
+			x = own[r][c]
+			if x == me:
 				a += 1
-			elif own[r][c] == opp:
+			elif x == opp:
 				d += 1
-			elif own[r][c] == OBSTACLE:
+			elif x == OBSTACLE:
 				dead = True
+
 		if dead:
 			continue
 		if d == 0:
@@ -71,20 +133,59 @@ def score(b, me, opp):
 			s -= d * d
 	return s
 
-def greedy(board, reserves, me, opp):
+# value of the position for me when its turn to play
+# d is how many turns are left to look at
+def minimax(b, r, turn, me, opp, d):
+	if d == 0:
+		return score(b, me, opp)
+	if turn == me:
+		best = -2 * WIN
+	else:
+		best = 2 * WIN
+
+	for m in get_valid_moves(b, r, turn):
+		nb, nr = copy_state(b, r)
+		execute_move(nb, nr, turn, m)
+		w = check_winner(nb, turn)
+
+		if w == me:
+			v = WIN + d
+		elif w == opp:
+			v = -WIN - d
+		else:
+			v = minimax(nb, nr, 3 - turn, me, opp, d - 1)
+
+		if turn == me:
+			if v > best:
+				best = v
+		elif v < best:
+			best = v
+
+	return best
+
+
+def pick(board, reserves, me, opp, start):
 	moves = get_valid_moves(board, reserves, me)
 	best = moves[0]
-	top = -10000
+	top = -2 * WIN
+
 	for m in moves:
+		# out of time so keep what we have
+		if time.perf_counter() - start > LIMIT:
+			break
+
 		b, r = copy_state(board, reserves)
 		execute_move(b, r, me, m)
 		w = check_winner(b, me)
+
 		if w == me:
 			return m
 		if w == opp:
-			continue
-		s = score(b, me, opp)
-		if s > top:
-			top = s
+			v = -WIN - DEPTH
+		else:
+			v = minimax(b, r, opp, me, opp, DEPTH - 1)
+		if v > top:
+			top = v
 			best = m
+            
 	return best
