@@ -56,59 +56,8 @@ class StudentAgent(Agent):
 		# strike prevention safety net: only legal moves can be played
 		except Exception: 
 			return get_valid_moves(board, reserves, player)[0]
-		# return random_move(board, reserves, player)
 
 
-# -----------------------------------------------------------------------------------------
-# simple greedy bot just to test the gui and the given agents
-# takes a win if there is one
-# skips moves that uncover a line for the other player
-# else picks the move with the best line count
-
-
-# def score(b, me, opp):
-# 	own, sz = top_view(b)
-# 	s = 0
-# 	for line in LINES[WIN_LENGTH]:
-# 		a = 0
-# 		d = 0
-# 		dead = False
-# 		for (r, c) in line:
-# 			if own[r][c] == me:
-# 				a += 1
-# 			elif own[r][c] == opp:
-# 				d += 1
-# 			elif own[r][c] == OBSTACLE:
-# 				dead = True
-# 		if dead:
-# 			continue
-# 		if d == 0:
-# 			s += a * a
-# 		if a == 0:
-# 			s -= d * d
-# 	return s
-
-# def greedy(board, reserves, me, opp):
-# 	moves = get_valid_moves(board, reserves, me)
-# 	best = moves[0]
-# 	top = -10000
-# 	for m in moves:
-# 		b, r = copy_state(board, reserves)
-# 		execute_move(b, r, me, m)
-# 		w = check_winner(b, me)
-# 		if w == me:
-# 			return m
-# 		if w == opp:
-# 			continue
-# 		s = score(b, me, opp)
-# 		if s > top:
-# 			top = s
-# 			best = m
-# 	return best
-
-
-# -----------------------------------------------------------------------------------------
-# yo one of yall add AB pruning 
 # plain minimax - this beats the greedy and random
 # looks DEPTH turns ahead with the given helpers 
 # a win counts more the sooner it comes
@@ -130,19 +79,35 @@ class Ctx:
 		self.nodes = 0 # position
 		
 
-# my pieces on open lines minus theirs
-def score(b, me, opp):
-	own, sz = top_view(b)
-	own = own.tolist()
-	s = 0
 
+# b, board which is a 4x4x3 array of b[row, col, size] = value
+	# row and column 0 - 3, size 0 for small, 1 for medium and 2 for large
+	# value = 0 for empty, 1 for player 1 (BLUE), 2 for player 2 and 3 for obstacle
+		# and it represent the stack
+
+	# for exaple BROWNS's small lowest, player 1's medium on top, no large
+	# b[0, 0] = [2, 1, 0]
+
+# me, 1 if we move first, 2 if we move second
+# opp, 1 if opponent move first, 2 if opponent move second
+def score(b, me, opp):
+	"""Return the score of the position for the given player, used for minimax eval"""
+	# takes a board and returns the flat [row, col] view of the top board and the size of the top piece
+	owner, size = top_view(b) # owner of the top piece and its sizes, same values as described above
+
+	# conversion matrix to list, ex of a post conversion
+	# [[1, 2, 0, 0], [0, 3, 0, 0], [1, 0, 0, 0], [1, 0, 0, 0]]
+	owner = owner.tolist() 
+	score = 0
+
+	# line from every possible len 3 and len 4 lines in a 4x4 grid
 	for line in LINES[WIN_LENGTH]:
-		a = 0
-		d = 0
+		a = 0	   # nb of squares on a line that has OUR piece on top
+		d = 0 	   # nb of squares on a line that has opponent piece on top
 		dead = False
 
 		for (r, c) in line:
-			x = own[r][c]
+			x = owner[r][c]
 			if x == me:
 				a += 1
 			elif x == opp:
@@ -152,11 +117,15 @@ def score(b, me, opp):
 
 		if dead:
 			continue
+
+		# using our scoring system 
+		# a line of size 1 = 1 point, size 2 = 4 points, size 3 = 9 points hence the square
+		# with a plain linear system, the pieces would count for the same. More on this in the report
 		if d == 0:
-			s += a * a
+			score += a * a
 		if a == 0:
-			s -= d * d
-	return s
+			score -= d * d
+	return score
 
 
 # cells where piece can complete line
@@ -328,8 +297,7 @@ def pick(board, reserves, me, opp, start, ply, agent):
 	if ORDERING:
 		own = top_view(board)[0].tolist()
 		wins, blocks = hot_cells(own, me, opp)
-		moves.sort(key=lambda m: order_key(m, own, opp, wins, blocks, (), ctx.history),
-				   reverse=True)
+		moves.sort(key=lambda m: order_key(m, own, opp, wins, blocks, (), ctx.history), reverse=True)
 	best = moves[0]
 	done = 0
 	d = 1
