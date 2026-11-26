@@ -154,6 +154,9 @@ def score(b, me, opp):
 
 
 # cells where piece can complete line
+# a win : cell empty or coverable that would give player's move 4 in a row
+# a block : a cell that blocks an opponent's row or line preventing them from  
+# completing 4 in a row
 def hot_cells(own, turn, other):
 	wins = set()
 	blocks = set()
@@ -171,10 +174,37 @@ def hot_cells(own, turn, other):
 				dead = True
 			else:
 				opp += 1
-
-            rest.append((r,c))
+			rest.append((r,c))
+		if (dead):
+			continue
+		if (mine == need):
+			wins.update(rest)
+		if (opp == need):
+			blocks.update(rest)
+	return wins, blocks	
 			
 
+# order for key retrival is biggest to lowest
+# then priority is the following: winning move, blocking move, killer move,
+# gobbling move, moving bigger pieces, then finally a history heuristic
+def order_keys(m, own, other, wins, blocks, killers, history):
+	r, c = m.dest
+	return(m.dest in wins, m.dest in blocks, m.dest in killers, 
+	       own[r][c] == other, m.size, history.get(m, 0))
+
+
+# move caused alpha-beta pruning, raises its history score and save
+# move as a killer move for this ply
+def remember_cutoff(ctx, ply, m, d):
+	k = ctx.killers.get(ply)
+	if (k is None):
+		ctx.killers[ply] = [m]
+	elif (m not in k):
+		k.insert(0, m)
+		del k[2:]
+	ctx.history[m] = ctx.history.get(m, 0) + d*d
+	
+	
 # value of the position for me when its turn to play
 # d is how many turns are left to look at
 # alpha is the best i can already get somewhere else
@@ -219,9 +249,17 @@ def minimax(b, r, turn, me, opp, d, alpha, beta, ply, start):
 			if best < beta:
 				beta = best
 
+
+        # if winning move exist, take it above any other move		
+		if (w == turn):
+			break
+
+
 		# AB pruning - the other side already has a better option
 		# so this branch never gets played and we stop looking
 		if alpha >= beta:
+			if ORDERING:
+				remember_cutoff(ctx, ply, m, d)
 			break
 
 	return best
