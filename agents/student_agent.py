@@ -2,7 +2,7 @@
 from agents.agent import Agent
 from store import register_agent
 from helpers import (Move, get_valid_moves, execute_move, check_winner,
-                     check_endgame, random_move, copy_state, top_view)
+					 check_endgame, random_move, copy_state, top_view)
 from constants import *
 import numpy as np
 import time
@@ -18,40 +18,45 @@ from helpers import LINES
 
 @register_agent("student_agent")          # do not change this string
 class StudentAgent(Agent):
-    def __init__(self):
-        """Set up your agent. This runs once per game, before the first move, and must finish
-        within INIT_TIME_LIMIT seconds."""
-        # the init has no args, meaning we dont know the state of the board 
-        # we dont know which piece is randomly removed from the board, 
-        # we dont know which player we are, we dont know the random removed block
-        #  and we dont know the reserves of either player
-        super().__init__()
-        self.name = "StudentAgent"
-        # how many times step got called in this game
-        self.calls = 0
-        self.last_search = None
+	def __init__(self):
+		"""Set up your agent. This runs once per game, before the first move, and must finish
+		within INIT_TIME_LIMIT seconds."""
+		# the init has no args, meaning we dont know the state of the board 
+		# we dont know which piece is randomly removed from the board, 
+		# we dont know which player we are, we dont know the random removed block
+		#  and we dont know the reserves of either player
+		super().__init__()
+		self.name = "StudentAgent"
+		# how many times step got called in this game
+		self.calls = 0
+		self.last_search = None
 
-    # thinking time is only limited during the step function, not during init.
-    # this means that no threading while oponent is thinking is allowed
-    def step(self, board, reserves, player, opponent):
-        """Return the Move you want to play.
+	# thinking time is only limited during the step function, not during init.
+	# this means that no threading while oponent is thinking is allowed
+	def step(self, board, reserves, player, opponent):
+		"""Return the Move you want to play.
 
-        Takes: board, reserves - your own copies of the current position.
-               player, opponent - your player number (1 or 2) and the other one.
-        Agent.step in agents/agent.py explains each argument and the time limit.
-        """
-        start = time.perf_counter()
-        # ALLOW_MOVES and WIN_LENGTH (from constants) are the rule flags of this game.
-        # helpers.get_valid_moves / check_winner already respect them; your own
-        # move generator and evaluation function must too.
-        # TODO: replace with your search. Keep (time.perf_counter() - start) < STEP_TIME_LIMIT - margin.
+		Takes: board, reserves - your own copies of the current position.
+			   player, opponent - your player number (1 or 2) and the other one.
+		Agent.step in agents/agent.py explains each argument and the time limit.
+		"""
+		start = time.perf_counter()
+		# ALLOW_MOVES and WIN_LENGTH (from constants) are the rule flags of this game.
+		# helpers.get_valid_moves / check_winner already respect them; your own
+		# move generator and evaluation function must too.
+		# TODO: replace with your search. Keep (time.perf_counter() - start) < STEP_TIME_LIMIT - margin.
 
-        # step is not told the turn number so we count our own calls
-        ply = 2 * self.calls + player - 1
-        self.calls += 1
+		# step is not told the turn number so we count our own calls
+		ply = 2 * self.calls + player - 1
+		self.calls += 1
+		
+		try:   	
+			return pick(board, reserves, player, opponent, start, ply, self)
 
-        return pick(board, reserves, player, opponent, start, ply)
-        # return random_move(board, reserves, player)
+		# strike prevention safety net: only legal moves can be played
+		except Exception: 
+			return get_valid_moves(board, reserves, player)[0]
+		# return random_move(board, reserves, player)
 
 
 # -----------------------------------------------------------------------------------------
@@ -187,10 +192,10 @@ def hot_cells(own, turn, other):
 # order for key retrival is biggest to lowest
 # then priority is the following: winning move, blocking move, killer move,
 # gobbling move, moving bigger pieces, then finally a history heuristic
-def order_keys(m, own, other, wins, blocks, killers, history):
+def order_key(m, own, other, wins, blocks, killers, history):
 	r, c = m.dest
 	return(m.dest in wins, m.dest in blocks, m.dest in killers, 
-	       own[r][c] == other, m.size, history.get(m, 0))
+		   own[r][c] == other, m.size, history.get(m, 0))
 
 
 # move caused alpha-beta pruning, raises its history score and save
@@ -210,20 +215,38 @@ def remember_cutoff(ctx, ply, m, d):
 # alpha is the best i can already get somewhere else
 # beta is the best the other player can already get somewhere else
 # ply is how many turns were played in the game so far
-def minimax(b, r, turn, me, opp, d, alpha, beta, ply, start):
+def minimax(b, r, turn, me, opp, d, alpha, beta, ply, start, ctx):
+	ctx.nodes += 1
 	if d == 0:
 		return score(b, me, opp)
 
 	# out of time so drop this whole search
-	if time.perf_counter() - start > LIMIT:
-		raise TimeUp()
+	if time.perf_counter() - ctx.start > LIMIT:
+		raise TimeUp()	
 
-	if turn == me:
+	other = 3 - turn
+	maxing = turn == me
+	moves = get_valid_moves(b, r, turn)
+
+	# if no legal moves for player, then player loses
+	if not moves:
+		return -2 * WIN if maxing else 2 * WIN
+
+	if ORDERING:
+		own = top_view(b)[0].tolist()
+		wins, blocks = hot_cells(own, turn, other)
+		
+		killers = ctx.killers.get(ply, ())
+		hist = ctx.history
+		moves.sort(key=lambda m: order_key(m, own, other, wins, blocks, killers, hist),
+				   reverse=True)
+
+	if maxing:
 		best = -2 * WIN
 	else:
 		best = 2 * WIN
 
-	for m in get_valid_moves(b, r, turn):
+	for m in moves:
 		nb, nr = copy_state(b, r)
 		execute_move(nb, nr, turn, m)
 		w = check_winner(nb, turn)
@@ -236,9 +259,9 @@ def minimax(b, r, turn, me, opp, d, alpha, beta, ply, start):
 			# the game stops as a draw after turn 100
 			v = 0
 		else:
-			v = minimax(nb, nr, 3 - turn, me, opp, d - 1, alpha, beta, ply + 1, start)
+			v = minimax(nb, nr, other, me, opp, d - 1, alpha, beta, ply + 1, start)
 
-		if turn == me:
+		if maxing:
 			if v > best:
 				best = v
 			if best > alpha:
@@ -250,8 +273,8 @@ def minimax(b, r, turn, me, opp, d, alpha, beta, ply, start):
 				beta = best
 
 
-        # if winning move exist, take it above any other move		
-		if (w == turn):
+		# if winning move exist, take it above any other move		
+		if w == turn:
 			break
 
 
@@ -313,5 +336,5 @@ def pick(board, reserves, me, opp, start, ply):
 		if v >= WIN or v <= -WIN:
 			break
 		d += 1
-            
+			
 	return best
