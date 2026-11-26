@@ -118,7 +118,7 @@ class TimeUp(Exception):
 
 class Ctx:
 	def __init__(self, start):
-        self.start = start
+		self.start = start
 		self.killers = {}
 		self.history = {}
 		self.nodes = 0
@@ -151,6 +151,29 @@ def score(b, me, opp):
 		if a == 0:
 			s -= d * d
 	return s
+
+
+# cells where piece can complete line
+def hot_cells(own, turn, other):
+	wins = set()
+	blocks = set()
+	need = WIN_LENGTH - 1
+	for line in LINES[WIN_LENGTH]:
+		mine = 0
+		opp = 0
+		rest = []
+		dead = False
+		for (r, c) in line:
+			x = own[r][c]
+			if (x == turn):
+				mine += 1
+			elif (x == OBSTACLE):
+				dead = True
+			else:
+				opp += 1
+
+            rest.append((r,c))
+			
 
 # value of the position for me when its turn to play
 # d is how many turns are left to look at
