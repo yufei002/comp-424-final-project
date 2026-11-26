@@ -27,6 +27,8 @@ class StudentAgent(Agent):
         #  and we dont know the reserves of either player
         super().__init__()
         self.name = "StudentAgent"
+        # how many times step got called in this game
+        self.calls = 0
 
     # thinking time is only limited during the step function, not during init.
     # this means that no threading while oponent is thinking is allowed
@@ -43,7 +45,11 @@ class StudentAgent(Agent):
         # move generator and evaluation function must too.
         # TODO: replace with your search. Keep (time.perf_counter() - start) < STEP_TIME_LIMIT - margin.
 
-        return pick(board, reserves, player, opponent, start)
+        # step is not told the turn number so we count our own calls
+        ply = 2 * self.calls + player - 1
+        self.calls += 1
+
+        return pick(board, reserves, player, opponent, start, ply)
         # return random_move(board, reserves, player)
 
 
@@ -101,9 +107,12 @@ class StudentAgent(Agent):
 # looks DEPTH turns ahead with the given helpers 
 # a win counts more the sooner it comes
 
-DEPTH = 3
 LIMIT = 1.5
 WIN = 10000
+
+# raised inside the search when the time for this move is used up
+class TimeUp(Exception):
+	pass
 
 # my pieces on open lines minus theirs
 def score(b, me, opp):
@@ -137,9 +146,15 @@ def score(b, me, opp):
 # d is how many turns are left to look at
 # alpha is the best i can already get somewhere else
 # beta is the best the other player can already get somewhere else
-def minimax(b, r, turn, me, opp, d, alpha, beta):
+# ply is how many turns were played in the game so far
+def minimax(b, r, turn, me, opp, d, alpha, beta, ply, start):
 	if d == 0:
 		return score(b, me, opp)
+
+	# out of time so drop this whole search
+	if time.perf_counter() - start > LIMIT:
+		raise TimeUp()
+
 	if turn == me:
 		best = -2 * WIN
 	else:
@@ -154,8 +169,11 @@ def minimax(b, r, turn, me, opp, d, alpha, beta):
 			v = WIN + d
 		elif w == opp:
 			v = -WIN - d
+		elif ply + 1 >= MAX_PLIES:
+			# the game stops as a draw after turn 100
+			v = 0
 		else:
-			v = minimax(nb, nr, 3 - turn, me, opp, d - 1, alpha, beta)
+			v = minimax(nb, nr, 3 - turn, me, opp, d - 1, alpha, beta, ply + 1, start)
 
 		if turn == me:
 			if v > best:
@@ -176,29 +194,53 @@ def minimax(b, r, turn, me, opp, d, alpha, beta):
 	return best
 
 
-def pick(board, reserves, me, opp, start):
-	moves = get_valid_moves(board, reserves, me)
+# one full search d turns deep
+# gives back the best move and what its worth
+def search(board, reserves, moves, me, opp, d, ply, start):
 	best = moves[0]
 	top = -2 * WIN
 
 	for m in moves:
-		# out of time so keep what we have
-		if time.perf_counter() - start > LIMIT:
-			break
-
 		b, r = copy_state(board, reserves)
 		execute_move(b, r, me, m)
 		w = check_winner(b, me)
 
 		if w == me:
-			return m
+			return m, WIN + d
 		if w == opp:
-			v = -WIN - DEPTH
+			v = -WIN - d
+		elif ply + 1 >= MAX_PLIES:
+			v = 0
 		else:
 			# top is the best move so far so its our alpha
-			v = minimax(b, r, opp, me, opp, DEPTH - 1, top, 2 * WIN)
+			v = minimax(b, r, opp, me, opp, d - 1, top, 2 * WIN, ply + 1, start)
+
 		if v > top:
 			top = v
 			best = m
+
+	return best, top
+
+
+def pick(board, reserves, me, opp, start, ply):
+	moves = get_valid_moves(board, reserves, me)
+	best = moves[0]
+	d = 1
+
+	# iterative deepening - look 1 turn ahead then 2 then 3
+	# keep going until the time is used up
+	# only a depth that finished can change the move
+	while d <= MAX_PLIES - ply:
+		try:
+			m, v = search(board, reserves, moves, me, opp, d, ply, start)
+		except TimeUp:
+			break
+
+		best = m
+
+		# a sure win or a sure loss stays the same if we look deeper
+		if v >= WIN or v <= -WIN:
+			break
+		d += 1
             
 	return best
