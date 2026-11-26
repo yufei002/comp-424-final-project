@@ -29,6 +29,7 @@ class StudentAgent(Agent):
         self.name = "StudentAgent"
         # how many times step got called in this game
         self.calls = 0
+        self.last_search = None
 
     # thinking time is only limited during the step function, not during init.
     # this means that no threading while oponent is thinking is allowed
@@ -109,10 +110,19 @@ class StudentAgent(Agent):
 
 LIMIT = 1.5
 WIN = 10000
+ORDERING = True
 
 # raised inside the search when the time for this move is used up
 class TimeUp(Exception):
 	pass
+
+class Ctx:
+	def __init__(self, start):
+        self.start = start
+		self.killers = {}
+		self.history = {}
+		self.nodes = 0
+		
 
 # my pieces on open lines minus theirs
 def score(b, me, opp):
