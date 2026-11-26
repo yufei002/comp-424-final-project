@@ -101,7 +101,7 @@ class StudentAgent(Agent):
 # looks DEPTH turns ahead with the given helpers 
 # a win counts more the sooner it comes
 
-DEPTH = 2
+DEPTH = 3
 LIMIT = 1.5
 WIN = 10000
 
@@ -135,7 +135,9 @@ def score(b, me, opp):
 
 # value of the position for me when its turn to play
 # d is how many turns are left to look at
-def minimax(b, r, turn, me, opp, d):
+# alpha is the best i can already get somewhere else
+# beta is the best the other player can already get somewhere else
+def minimax(b, r, turn, me, opp, d, alpha, beta):
 	if d == 0:
 		return score(b, me, opp)
 	if turn == me:
@@ -153,13 +155,23 @@ def minimax(b, r, turn, me, opp, d):
 		elif w == opp:
 			v = -WIN - d
 		else:
-			v = minimax(nb, nr, 3 - turn, me, opp, d - 1)
+			v = minimax(nb, nr, 3 - turn, me, opp, d - 1, alpha, beta)
 
 		if turn == me:
 			if v > best:
 				best = v
-		elif v < best:
-			best = v
+			if best > alpha:
+				alpha = best
+		else:
+			if v < best:
+				best = v
+			if best < beta:
+				beta = best
+
+		# AB pruning - the other side already has a better option
+		# so this branch never gets played and we stop looking
+		if alpha >= beta:
+			break
 
 	return best
 
@@ -183,7 +195,8 @@ def pick(board, reserves, me, opp, start):
 		if w == opp:
 			v = -WIN - DEPTH
 		else:
-			v = minimax(b, r, opp, me, opp, DEPTH - 1)
+			# top is the best move so far so its our alpha
+			v = minimax(b, r, opp, me, opp, DEPTH - 1, top, 2 * WIN)
 		if v > top:
 			top = v
 			best = m
