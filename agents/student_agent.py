@@ -16,6 +16,13 @@ from helpers import LINES
 # 5mb file 
 # non persistent storage/agent
 
+# order of operations: 
+# When its our turn, game calls step() with the current board state
+# That calls pick(), our function that picks the next move to play
+	# First it get the valid moves and orders them into best moves first so that AB pruning can be more effective
+	# Picks then runl an iterative depth serach of search()
+		# search() is just minimax AB pruning at a specific depth d
+
 @register_agent("student_agent")          # do not change this string
 class StudentAgent(Agent):
 	def __init__(self):
@@ -37,8 +44,8 @@ class StudentAgent(Agent):
 		"""Return the Move you want to play.
 
 		Takes: board, reserves - your own copies of the current position.
-			   player, opponent - your player number (1 or 2) and the other one.
-		Agent.step in agents/agent.py explains each argument and the time limit.
+			player, opponent - your player number (1 or 2) and the other one.
+			Agent.step in agents/agent.py explains each argument and the time limit.
 		"""
 		start = time.perf_counter()
 		# ALLOW_MOVES and WIN_LENGTH (from constants) are the rule flags of this game.
@@ -80,6 +87,7 @@ class Ctx:
 		
 
 
+# This is the leaf node eval function used by minimax when search is cut off by depth
 # b, board which is a 4x4x3 array of b[row, col, size] = value
 	# row and column 0 - 3, size 0 for small, 1 for medium and 2 for large
 	# value = 0 for empty, 1 for player 1 (BLUE), 2 for player 2 and 3 for obstacle
@@ -182,12 +190,14 @@ def remember_cutoff(ctx, ply, m, d):
 	ctx.history[m] = ctx.history.get(m, 0) + d*d
 	
 	
-# value of the position for me when its turn to play
-# d is how many turns are left to look at
-# alpha is the best i can already get somewhere else
-# beta is the best the other player can already get somewhere else
+# b board, r reserves, turn (1 or 2) whose turn it is to play, me (1 or 2) our player number, opp opponent player number (1 or 2)
+# d is how many turns are left to look at, which is just depth
+# alpha (-20000 start), beta (20000 start), self explanatory
 # ply is how many turns were played in the game so far
+# ctx, search's memory/ context, shared by every call in one move
+	# stores start time, killer moves, history of pruning and number of nodes searched and positions count
 def minimax(b, r, turn, me, opp, d, alpha, beta, ply, ctx):
+	"""Return the value of the position for me when its turn to play"""
 	ctx.nodes += 1
 	if d == 0:
 		return score(b, me, opp)
