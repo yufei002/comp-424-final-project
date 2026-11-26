@@ -121,12 +121,13 @@ ORDERING = True
 class TimeUp(Exception):
 	pass
 
+# this is what the search remembers for 1 move
 class Ctx:
 	def __init__(self, start):
-		self.start = start
-		self.killers = {}
-		self.history = {}
-		self.nodes = 0
+		self.start = start 
+		self.killers = {} # last 2 moves that caused pruning at ply
+		self.history = {} # frequency of pruning, deeper implies counting more
+		self.nodes = 0 # position
 		
 
 # my pieces on open lines minus theirs
@@ -178,8 +179,10 @@ def hot_cells(own, turn, other):
 			elif (x == OBSTACLE):
 				dead = True
 			else:
-				opp += 1
-			rest.append((r,c))
+				if x == other:
+					opp += 1
+				rest.append((r,c))
+				
 		if (dead):
 			continue
 		if (mine == need):
@@ -194,7 +197,7 @@ def hot_cells(own, turn, other):
 # gobbling move, moving bigger pieces, then finally a history heuristic
 def order_key(m, own, other, wins, blocks, killers, history):
 	r, c = m.dest
-	return(m.dest in wins, m.dest in blocks, m.dest in killers, 
+	return(m.dest in wins, m.dest in blocks, m in killers, 
 		   own[r][c] == other, m.size, history.get(m, 0))
 
 
@@ -215,7 +218,7 @@ def remember_cutoff(ctx, ply, m, d):
 # alpha is the best i can already get somewhere else
 # beta is the best the other player can already get somewhere else
 # ply is how many turns were played in the game so far
-def minimax(b, r, turn, me, opp, d, alpha, beta, ply, start, ctx):
+def minimax(b, r, turn, me, opp, d, alpha, beta, ply, ctx):
 	ctx.nodes += 1
 	if d == 0:
 		return score(b, me, opp)
@@ -259,7 +262,7 @@ def minimax(b, r, turn, me, opp, d, alpha, beta, ply, start, ctx):
 			# the game stops as a draw after turn 100
 			v = 0
 		else:
-			v = minimax(nb, nr, other, me, opp, d - 1, alpha, beta, ply + 1, start)
+			v = minimax(nb, nr, other, me, opp, d - 1, alpha, beta, ply + 1, ctx)
 
 		if maxing:
 			if v > best:
@@ -290,9 +293,10 @@ def minimax(b, r, turn, me, opp, d, alpha, beta, ply, start, ctx):
 
 # one full search d turns deep
 # gives back the best move and what its worth
-def search(board, reserves, moves, me, opp, d, ply, start):
+def search(board, reserves, moves, me, opp, d, ply, ctx):
 	best = moves[0]
 	top = -2 * WIN
+	values = {}
 
 	for m in moves:
 		b, r = copy_state(board, reserves)
@@ -300,25 +304,34 @@ def search(board, reserves, moves, me, opp, d, ply, start):
 		w = check_winner(b, me)
 
 		if w == me:
-			return m, WIN + d
+			return m, WIN + d, {m : WIN + d}
 		if w == opp:
 			v = -WIN - d
 		elif ply + 1 >= MAX_PLIES:
 			v = 0
 		else:
 			# top is the best move so far so its our alpha
-			v = minimax(b, r, opp, me, opp, d - 1, top, 2 * WIN, ply + 1, start)
+			v = minimax(b, r, opp, me, opp, d - 1, top, 2 * WIN, ply + 1, ctx)
 
+		values[m] = v
 		if v > top:
 			top = v
 			best = m
 
-	return best, top
+	return best, top, values
 
 
-def pick(board, reserves, me, opp, start, ply):
+def pick(board, reserves, me, opp, start, ply, agent):
+	ctx = Ctx(start)
 	moves = get_valid_moves(board, reserves, me)
+
+	if ORDERING:
+		own = top_view(board)[0].tolist()
+		wins, blocks = hot_cells(own, me, opp)
+		moves.sort(key=lambda m: order_key(m, own, opp, wins, blocks, (), ctx.history),
+				   reverse=True)
 	best = moves[0]
+	done = 0
 	d = 1
 
 	# iterative deepening - look 1 turn ahead then 2 then 3
@@ -326,15 +339,24 @@ def pick(board, reserves, me, opp, start, ply):
 	# only a depth that finished can change the move
 	while d <= MAX_PLIES - ply:
 		try:
-			m, v = search(board, reserves, moves, me, opp, d, ply, start)
+			m, v, values = search(board, reserves, moves, me, opp, d, ply, ctx)
 		except TimeUp:
+			break
+		except Exception:
 			break
 
 		best = m
+		done = d
 
 		# a sure win or a sure loss stays the same if we look deeper
 		if v >= WIN or v <= -WIN:
 			break
+
+		if ORDERING: 
+			# sort keys then finds best move to take by how they scored
+			moves.sort(key=lambda mv: values.get(mv, -3 * WIN), reverse=True)
 		d += 1
+
+	agent.last_search = (done, ctx.nodes, time.perf_counter() - start)
 			
 	return best
