@@ -7,7 +7,7 @@ from constants import *
 import numpy as np
 import time
 
-from helpers import LINES
+from helpers import LINES, state_key
 
 # resources
 # 500mb memory 
@@ -72,6 +72,15 @@ class StudentAgent(Agent):
 LIMIT = 1.5
 WIN = 10000
 ORDERING = True
+CACHE = True
+
+# 1.4 what kind of value the cache holds for a position
+# EXACT - the real value
+# LOWER - the real value is this or more (the search got cut off early)
+# UPPER - the real value is this or less
+EXACT = 0
+LOWER = 1
+UPPER = 2
 
 # raised inside the search when the time for this move is used up
 class TimeUp(Exception):
@@ -84,6 +93,7 @@ class Ctx:
 		self.killers = {} # last 2 moves that caused pruning at ply
 		self.history = {} # frequency of pruning, deeper implies counting more
 		self.nodes = 0 # position
+		self.cache = {} # 1.4 positions already searched in this move
 		
 
 
@@ -204,7 +214,31 @@ def minimax(b, r, turn, me, opp, d, alpha, beta, ply, ctx):
 
 	# out of time so drop this whole search
 	if time.perf_counter() - ctx.start > LIMIT:
-		raise TimeUp()	
+		raise TimeUp()
+
+	# 1.4 position cache
+	# two different move orders can end on the same board at the same turn
+	# so look if this one was searched already in this move
+	# a0 and b0 keep the alpha and beta we came in with
+	a0 = alpha
+	b0 = beta
+	first = None
+
+	if CACHE:
+		key = (state_key(b, r, turn), ply)
+		hit = ctx.cache.get(key)
+
+		if hit is not None:
+			hd, kind, hv, first = hit
+
+			# only reuse a value that was searched just as deep as we need now
+			if hd == d:
+				if kind == EXACT:
+					return hv
+				if kind == LOWER and hv >= beta:
+					return hv
+				if kind == UPPER and hv <= alpha:
+					return hv
 
 	other = 3 - turn
 	maxing = turn == me
@@ -223,10 +257,18 @@ def minimax(b, r, turn, me, opp, d, alpha, beta, ply, ctx):
 		moves.sort(key=lambda m: order_key(m, own, other, wins, blocks, killers, hist),
 				   reverse=True)
 
+	# 1.4 the best move found here last time goes first
+	if first is not None and first in moves:
+		moves.remove(first)
+		moves.insert(0, first)
+
 	if maxing:
 		best = -2 * WIN
 	else:
 		best = 2 * WIN
+
+	# 1.4 the move that gave best - saved in the cache
+	bm = None
 
 	for m in moves:
 		nb, nr = copy_state(b, r)
@@ -246,11 +288,13 @@ def minimax(b, r, turn, me, opp, d, alpha, beta, ply, ctx):
 		if maxing:
 			if v > best:
 				best = v
+				bm = m
 			if best > alpha:
 				alpha = best
 		else:
 			if v < best:
 				best = v
+				bm = m
 			if best < beta:
 				beta = best
 
@@ -266,6 +310,20 @@ def minimax(b, r, turn, me, opp, d, alpha, beta, ply, ctx):
 			if ORDERING:
 				remember_cutoff(ctx, ply, m, d)
 			break
+
+	# 1.4 save what we found for this position
+	# best at a0 or under - we only know the real value is that or less
+	# best at b0 or over - we only know the real value is that or more
+	# in between its the real value
+	if CACHE:
+		if best <= a0:
+			kind = UPPER
+		elif best >= b0:
+			kind = LOWER
+		else:
+			kind = EXACT
+
+		ctx.cache[key] = (d, kind, best, bm)
 
 	return best
 
