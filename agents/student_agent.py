@@ -96,6 +96,67 @@ class Ctx:
 		self.cache = {} # 1.4 positions already searched in this move
 		
 
+def board_to_bitboards(board):
+	"""
+	Input: 4x4x3 numpy board
+	Output: the state bitboards (p1_small, p1_medium, p1_large, p2_small, p2_medium, p2_large, obstacle)
+	"""
+	# initialize all bitboards to 0
+	p1_small = p1_medium = p1_large = 0
+	p2_small = p2_medium = p2_large = 0
+	obstacle = 0
+
+	# loop through all cells
+	for r in range(4):
+		for c in range(4):
+
+			# 1 at this cell's 1D index (0-15)
+			bit = 1 << (r * 4 + c)
+
+			# check if this cell is the obstacle
+			if board[r, c, 0] == 3:
+				obstacle |= bit
+				continue
+
+			# go through each size in this cell
+			for s in range(3):
+				val = board[r, c, s]
+
+				if val == 1:	# player 1
+					if s == 0:
+						p1_small |= bit
+					elif s == 1:
+						p1_medium |= bit
+					elif s == 2:
+						p1_large |= bit
+
+				elif val == 2:  # player 2
+					if s == 0:
+						p2_small |= bit
+					elif s == 1:
+						p2_medium |= bit
+					elif s == 2:
+						p2_large |= bit
+
+	return (p1_small, p1_medium, p1_large, p2_small, p2_medium, p2_large, obstacle)
+
+
+def get_top_view(state_bitboards):
+	"""
+	Input: state bitboards of the form (p1_s, p1_m, p1_l, p2_s, p2_m, p2_l, obs)
+	Output: bitboards (top_p1, top_p2)
+	"""
+	p1_s, p1_m, p1_l, p2_s, p2_m, p2_l, obs = state_bitboards
+
+	all_large = p1_l | p2_l
+	all_medium = p1_m | p2_m
+
+	# player 1 and player 2 top pieces
+	top_p1 = (p1_l | (p1_m & ~all_large) | (p1_s & ~all_large & ~all_medium)) & 0xFFFF
+	top_p2 = (p2_l | (p2_m & ~all_large) | (p2_s & ~all_large & ~all_medium)) & 0xFFFF
+
+	return (top_p1, top_p2)
+
 
 # This is the leaf node eval function used by minimax when search is cut off by depth
 # b, board which is a 4x4x3 array of b[row, col, size] = value
