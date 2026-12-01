@@ -158,6 +158,143 @@ def get_top_view(state_bitboards):
 	return (top_p1, top_p2)
 
 
+# 2.0 the starter helpers again but on the bitboards
+# bits is the tuple board_to_bitboards gives back
+# res is the 6 reserve counts in the same order as the first 6 masks
+# a cell is its number 0 to 15 which is row * 4 + col
+# a move is (src, dest, size) like the helper Move
+# src is None when the piece comes from the reserve
+
+# one mask per line of LINES[WIN_LENGTH]
+# empty until line_bits runs for the first time
+LINE_BITS = []
+
+
+# gives back LINE_BITS and fills it the first time
+# a loop outside of a function makes the validator warn
+def line_bits():
+	if not LINE_BITS:
+		for line in LINES[WIN_LENGTH]:
+			mask = 0
+
+			for (r, c) in line:
+				mask |= 1 << (r * 4 + c)
+
+			LINE_BITS.append(mask)
+
+	return LINE_BITS
+
+
+# the numpy reserves as 6 plain counts
+def to_res(reserves):
+	res = []
+
+	for p in (1, 2):
+		for s in range(3):
+			res.append(int(reserves[p, s]))
+
+	return tuple(res)
+
+
+# our move tuple back to the Move that step has to return
+def to_move(m):
+	src, dest, size = m
+
+	if src is not None:
+		src = (src // 4, src % 4)
+
+	return Move(src, (dest // 4, dest % 4), size)
+
+
+# every legal move of turn
+# same moves in the same order as get_valid_moves
+def valid_moves(bits, res, turn):
+	p1_s, p1_m, p1_l, p2_s, p2_m, p2_l, obs = bits
+	medium = p1_m | p2_m
+	large = p1_l | p2_l
+	k = (turn - 1) * 3
+
+	# cells where a piece of each size can not go
+	# a small only fits on an empty cell
+	# a medium fits on a small too
+	# a large fits on everything but a large
+	shut = (obs | p1_s | p2_s | medium | large, obs | medium | large, obs | large)
+
+	# our pieces of each size with nothing on top of them
+	tops = (bits[k] & ~(medium | large), bits[k + 1] & ~large, bits[k + 2])
+
+	# spots[size] is the cells a piece of that size can go on
+	spots = []
+
+	for size in range(3):
+		cells = []
+
+		for cell in range(16):
+			if (shut[size] >> cell) & 1 == 0:
+				cells.append(cell)
+
+		spots.append(cells)
+
+	moves = []
+
+	# placements from the reserve
+	for size in range(3):
+		if res[k + size] > 0:
+			for dest in spots[size]:
+				moves.append((None, dest, size))
+
+	if not ALLOW_MOVES:
+		return moves
+
+	# board moves
+	# the old cell is never in spots so a piece can not land where it was
+	for src in range(16):
+		for size in range(3):
+			if (tops[size] >> src) & 1:
+				for dest in spots[size]:
+					moves.append((src, dest, size))
+
+	return moves
+
+
+# plays m for turn and gives back the new bits and the new res
+# the ones passed in are not changed so there is nothing to undo
+# m has to come from valid_moves - nothing is checked here
+def make_move(bits, res, turn, m):
+	src, dest, size = m
+	i = (turn - 1) * 3 + size
+	nb = list(bits)
+	nr = list(res)
+
+	if src is None:
+		nr[i] -= 1
+	else:
+		# lift the piece off its old cell
+		# what was under it is still in its own mask so it shows again
+		nb[i] &= ~(1 << src)
+
+	nb[i] |= 1 << dest
+
+	return tuple(nb), tuple(nr)
+
+
+# who has a line after last moved - 1 or 2 and 0 for nobody
+def who_won(bits, last):
+	tops = get_top_view(bits)
+	other = 3 - last
+
+	# the other player is checked first
+	# lifting a piece can uncover their line and then they win
+	for p in (other, last):
+		top = tops[p - 1]
+
+		for mask in line_bits():
+			if (top & mask) == mask:
+				return p
+
+	return 0
+
+
 # This is the leaf node eval function used by minimax when search is cut off by depth
 # b, board which is a 4x4x3 array of b[row, col, size] = value
 	# row and column 0 - 3, size 0 for small, 1 for medium and 2 for large
@@ -199,7 +336,7 @@ def score(b, me, opp):
 
 		# using our scoring system 
 		# a line of size 1 = 1 point, size 2 = 4 points, size 3 = 9 points hence the square
-		# with a plain linear system, the pieces would count for the same. More on this in the report
+			# with a plain linear system, the pieces would count for the same. More on this in the report
 		if d == 0:
 			score += a * a
 		if a == 0:
@@ -207,46 +344,75 @@ def score(b, me, opp):
 	return score
 
 
+# 2.1 what a line is worth by how many of its cells show our piece
+# LINE_VALUE[2] is a line with 2 of ours on top and none of theirs
+# 2.0 used the count squared which is 1 4 9
+# here every piece more makes the line 5 times as good
+# a full line is a win so the last ones are never read
+LINE_VALUE = (0, 1, 5, 25, 125)
+
+
+# 2.0 the same count as score but read from the bitboards
+# minimax calls this one now
+# 2.1 the points for a line come from LINE_VALUE
+def score_bits(bits, me, opp):
+	tops = get_top_view(bits)
+	mine = tops[me - 1]
+	theirs = tops[opp - 1]
+	obs = bits[6]
+	total = 0
+
+	for mask in line_bits():
+		# a line through the obstacle can never be filled
+		if mask & obs:
+			continue
+
+		# bit_count gives how many bits are 1
+		a = (mine & mask).bit_count()
+		d = (theirs & mask).bit_count()
+
+		if d == 0:
+			total += LINE_VALUE[a] # 2.1 was a * a
+		if a == 0:
+			total -= LINE_VALUE[d] # 2.1 was d * d
+
+	return total
+
+
 # cells where piece can complete line
 # a win : cell empty or coverable that would give player's move 4 in a row
 # a block : a cell that blocks an opponent's row or line preventing them from  
 # completing 4 in a row
-def hot_cells(own, turn, other):
-	wins = set()
-	blocks = set()
+def hot_cells(tops, obs, turn, other): # 2.0 takes the top masks and gives back 2 masks
+	wins = 0
+	blocks = 0
 	need = WIN_LENGTH - 1
-	for line in LINES[WIN_LENGTH]:
-		mine = 0
-		opp = 0
-		rest = []
-		dead = False
-		for (r, c) in line:
-			x = own[r][c]
-			if (x == turn):
-				mine += 1
-			elif (x == OBSTACLE):
-				dead = True
-			else:
-				if x == other:
-					opp += 1
-				rest.append((r,c))
-				
-		if (dead):
+	mine = tops[turn - 1]
+	theirs = tops[other - 1]
+
+	for mask in line_bits():
+		# a line through the obstacle can never be filled
+		if mask & obs:
 			continue
-		if (mine == need):
-			wins.update(rest)
-		if (opp == need):
-			blocks.update(rest)
+
+		# the cells of this line where we are not on top
+		rest = mask & ~mine
+
+		if (mine & mask).bit_count() == need:
+			wins |= rest
+		if (theirs & mask).bit_count() == need:
+			blocks |= rest
+
 	return wins, blocks	
 			
 
 # order for key retrival is biggest to lowest
 # then priority is the following: winning move, blocking move, killer move,
 # gobbling move, moving bigger pieces, then finally a history heuristic
-def order_key(m, own, other, wins, blocks, killers, history):
-	r, c = m.dest
-	return(m.dest in wins, m.dest in blocks, m in killers, 
-		   own[r][c] == other, m.size, history.get(m, 0))
+def order_key(m, theirs, wins, blocks, killers, history): # 2.0 m is a tuple and the rest are masks
+	src, dest, size = m
+	return((wins >> dest) & 1, (blocks >> dest) & 1, m in killers,
+		   (theirs >> dest) & 1, size, history.get(m, 0))
 
 
 # move caused alpha-beta pruning, raises its history score and save
@@ -271,7 +437,7 @@ def minimax(b, r, turn, me, opp, d, alpha, beta, ply, ctx):
 	"""Return the value of the position for me when its turn to play"""
 	ctx.nodes += 1
 	if d == 0:
-		return score(b, me, opp)
+		return score_bits(b, me, opp) # 2.0
 
 	# out of time so drop this whole search
 	if time.perf_counter() - ctx.start > LIMIT:
@@ -286,7 +452,7 @@ def minimax(b, r, turn, me, opp, d, alpha, beta, ply, ctx):
 	first = None
 
 	if CACHE:
-		key = (state_key(b, r, turn), ply)
+		key = (b, r, turn, ply) # 2.0 the bitboards and the reserves are the key
 		hit = ctx.cache.get(key)
 
 		if hit is not None:
@@ -303,19 +469,20 @@ def minimax(b, r, turn, me, opp, d, alpha, beta, ply, ctx):
 
 	other = 3 - turn
 	maxing = turn == me
-	moves = get_valid_moves(b, r, turn)
+	moves = valid_moves(b, r, turn) # 2.0
 
 	# if no legal moves for player, then player loses
 	if not moves:
 		return -2 * WIN if maxing else 2 * WIN
 
 	if ORDERING:
-		own = top_view(b)[0].tolist()
-		wins, blocks = hot_cells(own, turn, other)
+		tops = get_top_view(b) # 2.0
+		theirs = tops[other - 1] # 2.0
+		wins, blocks = hot_cells(tops, b[6], turn, other) # 2.0
 		
 		killers = ctx.killers.get(ply, ())
 		hist = ctx.history
-		moves.sort(key=lambda m: order_key(m, own, other, wins, blocks, killers, hist),
+		moves.sort(key=lambda m: order_key(m, theirs, wins, blocks, killers, hist), # 2.0
 				   reverse=True)
 
 	# 1.4 the best move found here last time goes first
@@ -332,9 +499,8 @@ def minimax(b, r, turn, me, opp, d, alpha, beta, ply, ctx):
 	bm = None
 
 	for m in moves:
-		nb, nr = copy_state(b, r)
-		execute_move(nb, nr, turn, m)
-		w = check_winner(nb, turn)
+		nb, nr = make_move(b, r, turn, m) # 2.0
+		w = who_won(nb, turn) # 2.0
 
 		if w == me:
 			v = WIN + d
@@ -391,15 +557,14 @@ def minimax(b, r, turn, me, opp, d, alpha, beta, ply, ctx):
 
 # one full search d turns deep
 # gives back the best move and what its worth
-def search(board, reserves, moves, me, opp, d, ply, ctx):
+def search(bits, res, moves, me, opp, d, ply, ctx): # 2.0 takes the bitboards and the 6 reserve counts
 	best = moves[0]
 	top = -2 * WIN
 	values = {}
 
 	for m in moves:
-		b, r = copy_state(board, reserves)
-		execute_move(b, r, me, m)
-		w = check_winner(b, me)
+		b, r = make_move(bits, res, me, m) # 2.0
+		w = who_won(b, me) # 2.0
 
 		if w == me:
 			return m, WIN + d, {m : WIN + d}
@@ -421,12 +586,17 @@ def search(board, reserves, moves, me, opp, d, ply, ctx):
 
 def pick(board, reserves, me, opp, start, ply, agent):
 	ctx = Ctx(start)
-	moves = get_valid_moves(board, reserves, me)
+
+	# 2.0 the numpy board is converted once here
+	# the search only sees the bitboards after this
+	bits = board_to_bitboards(board)
+	res = to_res(reserves)
+	moves = valid_moves(bits, res, me)
 
 	if ORDERING:
-		own = top_view(board)[0].tolist()
-		wins, blocks = hot_cells(own, me, opp)
-		moves.sort(key=lambda m: order_key(m, own, opp, wins, blocks, (), ctx.history), reverse=True)
+		tops = get_top_view(bits) # 2.0
+		wins, blocks = hot_cells(tops, bits[6], me, opp) # 2.0
+		moves.sort(key=lambda m: order_key(m, tops[opp - 1], wins, blocks, (), ctx.history), reverse=True) # 2.0
 	best = moves[0]
 	done = 0
 	d = 1
@@ -436,7 +606,7 @@ def pick(board, reserves, me, opp, start, ply, agent):
 	# only a depth that finished can change the move
 	while d <= MAX_PLIES - ply:
 		try:
-			m, v, values = search(board, reserves, moves, me, opp, d, ply, ctx)
+			m, v, values = search(bits, res, moves, me, opp, d, ply, ctx) # 2.0
 		except TimeUp:
 			break
 		except Exception:
@@ -455,5 +625,5 @@ def pick(board, reserves, me, opp, start, ply, agent):
 		d += 1
 
 	agent.last_search = (done, ctx.nodes, time.perf_counter() - start)
-			
-	return best
+
+	return to_move(best) # 2.0 back to the Move that the game wants
