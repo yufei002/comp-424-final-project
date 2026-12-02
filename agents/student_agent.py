@@ -344,17 +344,8 @@ def score(b, me, opp):
 	return score
 
 
-# 2.1 what a line is worth by how many of its cells show our piece
-# LINE_VALUE[2] is a line with 2 of ours on top and none of theirs
-# 2.0 used the count squared which is 1 4 9
-# here every piece more makes the line 5 times as good
-# a full line is a win so the last ones are never read
-LINE_VALUE = (0, 1, 5, 25, 125)
-
-
 # 2.0 the same count as score but read from the bitboards
 # minimax calls this one now
-# 2.1 the points for a line come from LINE_VALUE
 def score_bits(bits, me, opp):
 	tops = get_top_view(bits)
 	mine = tops[me - 1]
@@ -372,11 +363,31 @@ def score_bits(bits, me, opp):
 		d = (theirs & mask).bit_count()
 
 		if d == 0:
-			total += LINE_VALUE[a] # 2.1 was a * a
+			total += a * a
 		if a == 0:
-			total -= LINE_VALUE[d] # 2.1 was d * d
+			total -= d * d
 
 	return total
+
+
+# 2.1 points for the pieces that sit under a piece of the other side
+# a covered piece is out of the game until the piece on top moves
+# ours under theirs count against us and theirs under ours count for us
+# a small counts 1 and a medium 2 - a large is never covered
+def buried(bits, me, opp):
+	tops = get_top_view(bits)
+	mine = tops[me - 1]
+	theirs = tops[opp - 1]
+	k = (me - 1) * 3
+	j = (opp - 1) * 3
+
+	# our small and medium on the cells where their piece is on top
+	lost = (bits[k] & theirs).bit_count() + 2 * (bits[k + 1] & theirs).bit_count()
+
+	# their small and medium on the cells where our piece is on top
+	held = (bits[j] & mine).bit_count() + 2 * (bits[j + 1] & mine).bit_count()
+
+	return held - lost
 
 
 # cells where piece can complete line
@@ -437,7 +448,7 @@ def minimax(b, r, turn, me, opp, d, alpha, beta, ply, ctx):
 	"""Return the value of the position for me when its turn to play"""
 	ctx.nodes += 1
 	if d == 0:
-		return score_bits(b, me, opp) # 2.0
+		return score_bits(b, me, opp) + buried(b, me, opp) # 2.1 the covered pieces count too
 
 	# out of time so drop this whole search
 	if time.perf_counter() - ctx.start > LIMIT:
