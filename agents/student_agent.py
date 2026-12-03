@@ -74,10 +74,10 @@ WIN = 10000
 ORDERING = True
 CACHE = True
 
-# 1.4 what kind of value the cache holds for a position
-# EXACT - the real value
-# LOWER - the real value is this or more (the search got cut off early)
-# UPPER - the real value is this or less
+# Flags for the cache, they tell us how much we can trust the value thats saved for a position
+# EXACT, the value is the real one
+# LOWER, the search was cut off early (pruning) so the real value is atleast this, could be more
+# UPPER, opposite of LOWER, real value is this or less
 EXACT = 0
 LOWER = 1
 UPPER = 2
@@ -158,20 +158,19 @@ def get_top_view(state_bitboards):
 	return (top_p1, top_p2)
 
 
-# 2.0 the starter helpers again but on the bitboards
-# bits is the tuple board_to_bitboards gives back
-# res is the 6 reserve counts in the same order as the first 6 masks
-# a cell is its number 0 to 15 which is row * 4 + col
-# a move is (src, dest, size) like the helper Move
-# src is None when the piece comes from the reserve
+# Our own version of the helpers.py functions, they do the same thing but on the bitboards instead of the numpy board
+# bits, the 7 bitboards returned by board_to_bitboards()
+# res, the reserves as 6 numbers, same order as the first 6 bitbaords (p1 small, medium, large then p2)
+# cell, a number from 0 - 15 instead of (row, col), calculated with row * 4 + col
+# move, (src, dest, size) same as Move in helpers
+	# src = None means the piece comes from the reserve and not from the board
 
-# one mask per line of LINES[WIN_LENGTH]
-# empty until line_bits runs for the first time
+# the winning lines as masks, 1 per line in LINES[WIN_LENGTH]
 LINE_BITS = []
 
 
-# gives back LINE_BITS and fills it the first time
-# a loop outside of a function makes the validator warn
+# fills LINE_BITS on the first call then just returns it
+# validator complains if the loop is at the top level of the file
 def line_bits():
 	if not LINE_BITS:
 		for line in LINES[WIN_LENGTH]:
@@ -185,7 +184,7 @@ def line_bits():
 	return LINE_BITS
 
 
-# the numpy reserves as 6 plain counts
+# reserves[player, size] into 6 ints, p1 small medium large then p2
 def to_res(reserves):
 	res = []
 
@@ -196,7 +195,8 @@ def to_res(reserves):
 	return tuple(res)
 
 
-# our move tuple back to the Move that step has to return
+# our (src, dest, size) into the Move object step returns
+# cell nb goes back to (row, col)
 def to_move(m):
 	src, dest, size = m
 
@@ -206,24 +206,22 @@ def to_move(m):
 	return Move(src, (dest // 4, dest % 4), size)
 
 
-# every legal move of turn
-# same moves in the same order as get_valid_moves
+# Returns every legal move for the player turn (1 or 2), each move is a (src, dest, size) tuple
+# should return the same moves as get_valid_moves() in helpers, just faster
 def valid_moves(bits, res, turn):
 	p1_s, p1_m, p1_l, p2_s, p2_m, p2_l, obs = bits
 	medium = p1_m | p2_m
 	large = p1_l | p2_l
 	k = (turn - 1) * 3
 
-	# cells where a piece of each size can not go
-	# a small only fits on an empty cell
-	# a medium fits on a small too
-	# a large fits on everything but a large
+	# shut[size], all the cells where a piece of that size CANT go
+	# rule is a piece can only be placed on a empty cell or on top of a smaller peice
 	shut = (obs | p1_s | p2_s | medium | large, obs | medium | large, obs | large)
 
-	# our pieces of each size with nothing on top of them
+	# tops[size], our pieces of that size with nothing on top of them, those are the only ones allowed to move
 	tops = (bits[k] & ~(medium | large), bits[k + 1] & ~large, bits[k + 2])
 
-	# spots[size] is the cells a piece of that size can go on
+	# spots[size] = list of cells open for that size
 	spots = []
 
 	for size in range(3):
@@ -237,7 +235,7 @@ def valid_moves(bits, res, turn):
 
 	moves = []
 
-	# placements from the reserve
+	# pieces from reserve
 	for size in range(3):
 		if res[k + size] > 0:
 			for dest in spots[size]:
@@ -246,8 +244,8 @@ def valid_moves(bits, res, turn):
 	if not ALLOW_MOVES:
 		return moves
 
-	# board moves
-	# the old cell is never in spots so a piece can not land where it was
+	# pieces already on the board
+	# src cell is shut for its own size so it never moves onto itself
 	for src in range(16):
 		for size in range(3):
 			if (tops[size] >> src) & 1:
@@ -257,34 +255,33 @@ def valid_moves(bits, res, turn):
 	return moves
 
 
-# plays m for turn and gives back the new bits and the new res
-# the ones passed in are not changed so there is nothing to undo
-# m has to come from valid_moves - nothing is checked here
+# Plays the move m for player turn and returns the new (bits, res)
+# it makes a copy instead of changing bits directly, that way minimax dosent have to undo the move after
+# does NOT check if the move is legal, only give it moves that come from valid_moves()
 def make_move(bits, res, turn, m):
 	src, dest, size = m
-	i = (turn - 1) * 3 + size
+	i = (turn - 1) * 3 + size # index of this player + size in bits and res
 	nb = list(bits)
 	nr = list(res)
 
-	if src is None:
-		nr[i] -= 1
+	if (src is None):
+		nr[i] -= 1 # from reserve
 	else:
-		# lift the piece off its old cell
-		# what was under it is still in its own mask so it shows again
-		nb[i] &= ~(1 << src)
+		nb[i] &= ~(1 << src) # take it off the old cell so the piece under is on top again
 
 	nb[i] |= 1 << dest
 
 	return tuple(nb), tuple(nr)
 
 
-# who has a line after last moved - 1 or 2 and 0 for nobody
+# winner after a move: 1 or 2, 0 if no line yet
+# last is the player who just moved
 def who_won(bits, last):
 	tops = get_top_view(bits)
 	other = 3 - last
 
-	# the other player is checked first
-	# lifting a piece can uncover their line and then they win
+	# opponent is checked first like in check_winner
+	# moving a piece off theirs can give them the line
 	for p in (other, last):
 		top = tops[p - 1]
 
@@ -294,7 +291,7 @@ def who_won(bits, last):
 
 	return 0
 
-
+# (this eval is dead code now)
 # This is the leaf node eval function used by minimax when search is cut off by depth
 # b, board which is a 4x4x3 array of b[row, col, size] = value
 	# row and column 0 - 3, size 0 for small, 1 for medium and 2 for large
@@ -344,7 +341,7 @@ def score(b, me, opp):
 	return score
 
 
-# 2.0 the same count as score but read from the bitboards
+# the same count as score but read from the bitboards
 # minimax calls this one now
 def score_bits(bits, me, opp):
 	tops = get_top_view(bits)
@@ -370,10 +367,12 @@ def score_bits(bits, me, opp):
 	return total
 
 
-# 2.1 points for the pieces that sit under a piece of the other side
-# a covered piece is out of the game until the piece on top moves
-# ours under theirs count against us and theirs under ours count for us
-# a small counts 1 and a medium 2 - a large is never covered
+# Second part of the eval, gives points for the gobbled pieces
+# when a piece is covered by the opponent it cant be used anymore unless they move the piece thats on top
+# so our pieces under theirs = bad for us (lost), their pieces under ours = good for us (held)
+	# small is worth 1 point and medium is worth 2, large can never be coverd so its not counted
+	# nb of our small + medium pieces that are stuck under the opponent
+	# same thing but for the opponent's pieces stuck under ours
 def buried(bits, me, opp):
 	tops = get_top_view(bits)
 	mine = tops[me - 1]
@@ -454,10 +453,10 @@ def minimax(b, r, turn, me, opp, d, alpha, beta, ply, ctx):
 	if time.perf_counter() - ctx.start > LIMIT:
 		raise TimeUp()
 
-	# 1.4 position cache
-	# two different move orders can end on the same board at the same turn
-	# so look if this one was searched already in this move
-	# a0 and b0 keep the alpha and beta we came in with
+	# Saving the result in the cache, the flag depend on where best is compared to the alpha and beta we started with
+	# best <= a0, we only know the real value is best or lower so the flag is UPPER
+	# best >= b0, we only know the real value is best or higher so the flag is LOWER
+	# anything in between a0 and b0 is the real value, EXACT
 	a0 = alpha
 	b0 = beta
 	first = None
@@ -637,4 +636,4 @@ def pick(board, reserves, me, opp, start, ply, agent):
 
 	agent.last_search = (done, ctx.nodes, time.perf_counter() - start)
 
-	return to_move(best) # 2.0 back to the Move that the game wants
+	return to_move(best) 
