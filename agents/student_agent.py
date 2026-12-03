@@ -453,10 +453,10 @@ def minimax(b, r, turn, me, opp, d, alpha, beta, ply, ctx):
 	if time.perf_counter() - ctx.start > LIMIT:
 		raise TimeUp()
 
-	# Saving the result in the cache, the flag depend on where best is compared to the alpha and beta we started with
-	# best <= a0, we only know the real value is best or lower so the flag is UPPER
-	# best >= b0, we only know the real value is best or higher so the flag is LOWER
-	# anything in between a0 and b0 is the real value, EXACT
+	# 1.4 position cache
+	# two different move orders can end on the same board at the same turn
+	# so look if this one was searched already in this move
+	# a0 and b0 keep the alpha and beta we came in with
 	a0 = alpha
 	b0 = beta
 	first = None
@@ -548,10 +548,10 @@ def minimax(b, r, turn, me, opp, d, alpha, beta, ply, ctx):
 				remember_cutoff(ctx, ply, m, d)
 			break
 
-	# 1.4 save what we found for this position
-	# best at a0 or under - we only know the real value is that or less
-	# best at b0 or over - we only know the real value is that or more
-	# in between its the real value
+	# Saving the result in the cache, the flag depend on where best is compared to the alpha and beta we started with
+	# best <= a0, we only know the real value is best or lower so the flag is UPPER
+	# best >= b0, we only know the real value is best or higher so the flag is LOWER
+	# anything in between a0 and b0 is the real value, EXACT
 	if CACHE:
 		if best <= a0:
 			kind = UPPER
